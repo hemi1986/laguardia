@@ -1,5 +1,5 @@
 # ST-059: the quality gate on every push. The job "verify" is the required check for merging into main
-# (branch protection); a Vercel Deployment Check on it holds back the production alias while it is red.
+# (branch protection).
 # Pushes cover pull requests too – the check shows on the PR's head commit.
 name: CI
 
