@@ -1,0 +1,129 @@
+# La Guardia as a Docker installation on this machine (ADR 0021) – separate from development: its own project name,
+# its own database and object store in volumes of their own, so `npm run dev`, the tests and `npm run db:up` never
+# touch its data. Settings and secrets come from .env.app (template .env.app.example).
+#
+#   npm run app:up                   build, migrate and start – then http://localhost:8080
+#   npm run app:first-technician     the first technician account of the empty installation
+#   npm run app:logs / app:down      follow the logs / stop (the data stays in the volumes)
+#
+# Every port is bound to this machine only. docs/operations/docker-installation.md has backups and updates.
+name: laguardia-app
+
+x-store: &store
+  S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env.app}
+  S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env.app}
+
+x-database-url: &database-url postgres://laguardia:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.app}@db:5432/laguardia
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: laguardia
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.app}
+      POSTGRES_DB: laguardia
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U laguardia"]
+      interval: 2s
+      retries: 30
+      # The very first start initialises the database first – slow on some machines (WSL: over a minute).
+      start_period: 180s
+
+  # The browser loads photos and files straight from the store with presigned addresses – so it is published on
+  # localhost:8334 (S3_PUBLIC_ENDPOINT), while the app reaches it as http://seaweedfs:8333.
+  seaweedfs:
+    image: chrislusf/seaweedfs:4.48
+    restart: unless-stopped
+    entrypoint: ["sh", "/start-with-identity.sh"]
+    environment: *store
+    ports:
+      - "127.0.0.1:${S3_PORT:-8334}:8333"
+    volumes:
+      - seaweedfs-data:/data
+      - ./docker/seaweedfs/start-with-identity.sh:/start-with-identity.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz"]
+      interval: 2s
+      retries: 30
+
+  seaweedfs-init:
+    image: chrislusf/seaweedfs:4.48
+    entrypoint: ["sh", "/init.sh"]
+    environment:
+      <<: *store
+      S3_BUCKETS: laguardia=http://localhost:${APP_PORT:-8080}
+    volumes:
+      - ./docker/seaweedfs/init.sh:/init.sh:ro
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    restart: "no"
+
+  # One-off on every start: brings the database to the schema of this version (drizzle/), then exits.
+  migrate:
+    build: { context: ., target: tools }
+    image: laguardia-tools
+    command: ["node", "node_modules/drizzle-kit/bin.cjs", "migrate"]
+    environment:
+      DATABASE_URL: *database-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  # The one-off scripts (`npm run app:first-technician`) – started only on demand, never by `up`.
+  tools:
+    image: laguardia-tools
+    profiles: ["tools"]
+    environment:
+      DATABASE_URL: *database-url
+      BETTER_AUTH_URL: http://localhost:${APP_PORT:-8080}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env.app}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: "no"
+
+  app:
+    build: { context: ., target: app }
+    image: laguardia-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:3000"
+    environment:
+      <<: *store
+      DATABASE_URL: *database-url
+      BETTER_AUTH_URL: http://localhost:${APP_PORT:-8080}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET in .env.app}
+      AI_SETTINGS_ENCRYPTION_KEY: ${AI_SETTINGS_ENCRYPTION_KEY:?set AI_SETTINGS_ENCRYPTION_KEY in .env.app}
+      AI_WORK_SECRET: ${AI_WORK_SECRET:?set AI_WORK_SECRET in .env.app}
+      AI_WORK_BUDGET_SECONDS: ${AI_WORK_BUDGET_SECONDS:-3600}
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_PUBLIC_ENDPOINT: http://localhost:${S3_PORT:-8334}
+      S3_REGION: us-east-1
+      S3_BUCKET: laguardia
+    # Lets running AI work and `after()` callbacks finish before the container stops.
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1),()=>process.exit(1))",
+        ]
+      interval: 10s
+      start_period: 20s
+      retries: 3
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      seaweedfs-init:
+        condition: service_completed_successfully
+
+volumes:
+  db-data:
+  seaweedfs-data:

@@ -17,9 +17,10 @@ next-env.d.ts
 *.pem
 npm-debug.log*
 
-# env files (local settings and secrets; only the template .env.example is committed)
+# env files (local settings and secrets; only the templates .env.example and .env.app.example are committed)
 .env*
 !.env.example
+!.env.app.example
 
 # vercel
 .vercel

@@ -34,6 +34,13 @@ describe("the content security policy", () => {
     for (const environment of [
       { S3_BUCKET: "laguardia-production", S3_REGION: "eu-central-1", ...keys },
       { S3_BUCKET: "laguardia-dev", S3_REGION: "us-east-1", S3_ENDPOINT: "http://localhost:8333", ...keys },
+      {
+        S3_BUCKET: "laguardia",
+        S3_REGION: "us-east-1",
+        S3_ENDPOINT: "http://seaweedfs:8333",
+        S3_PUBLIC_ENDPOINT: "http://localhost:8334",
+        ...keys,
+      },
     ]) {
       const origin = storeOrigin(s3Settings(environment)!);
       const policy = contentSecurityPolicy({ nonce: "n", development: false, storeOrigin: origin });
@@ -68,17 +75,28 @@ describe("the content security policy", () => {
     expect(directive(policy, "connect-src")).toEqual(["'self'"]);
   });
 
-  it("takes credentials from an IAM role on Vercel, or from keys, and nothing without either", () => {
+  it("uses the public address of an own store for the browser – never without an own store", () => {
+    const docker = { S3_BUCKET: "laguardia", S3_REGION: "us-east-1", ...keys };
+
+    expect(
+      storeOrigin(
+        s3Settings({ ...docker, S3_ENDPOINT: "http://seaweedfs:8333", S3_PUBLIC_ENDPOINT: "http://localhost:8334/" })!,
+      ),
+    ).toBe("http://localhost:8334");
+    expect(storeOrigin(s3Settings({ ...docker, S3_PUBLIC_ENDPOINT: "http://localhost:8334" })!)).toBe(
+      "https://laguardia.s3.us-east-1.amazonaws.com",
+    );
+  });
+
+  it("takes credentials from keys, and nothing without them", () => {
     const bucket = { S3_BUCKET: "laguardia-production", S3_REGION: "eu-central-1" };
 
-    expect(s3Settings({ ...bucket, AWS_ROLE_ARN: "arn:aws:iam::1:role/r" })?.credentials).toEqual({
-      roleArn: "arn:aws:iam::1:role/r",
-    });
     expect(s3Settings({ ...bucket, ...keys })?.credentials).toEqual({
       accessKeyId: "AKIAEXAMPLE",
       secretAccessKey: "secret",
     });
     expect(s3Settings(bucket)).toBeUndefined();
+    expect(s3Settings({ ...bucket, AWS_ROLE_ARN: "arn:aws:iam::1:role/r" })).toBeUndefined();
     expect(s3Settings({ S3_REGION: "eu-central-1", ...keys })).toBeUndefined();
   });
 });

@@ -69,10 +69,10 @@ describe("ownHostsOf", () => {
     expect(
       ownHostsOf({
         BETTER_AUTH_URL: "https://laguardia.example/",
+        AI_WORK_ORIGIN: "http://werkstatt.example:3000",
         VERCEL_URL: "laguardia-abc.example.net",
-        VERCEL_PROJECT_PRODUCTION_URL: "laguardia.example",
       }),
-    ).toEqual(["laguardia.example", "laguardia-abc.example.net"]);
+    ).toEqual(["laguardia.example", "werkstatt.example"]);
     expect(ownHostsOf({})).toEqual([]);
   });
 });

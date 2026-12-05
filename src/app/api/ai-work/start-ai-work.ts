@@ -3,11 +3,8 @@ import "server-only";
 /** What starting the AI work reads from the server's environment – never anything from a request. */
 export type WorkerEnvironment = {
   AI_WORK_SECRET?: string;
-  /** A server of its own (Docker): the address it answers on, e.g. `https://werkstatt.example`. */
+  /** Where this server answers itself, when not on `localhost:PORT`, e.g. `https://werkstatt.example`. */
   AI_WORK_ORIGIN?: string;
-  VERCEL_ENV?: string;
-  VERCEL_URL?: string;
-  VERCEL_PROJECT_PRODUCTION_URL?: string;
   PORT?: string;
   /** `process.env` itself – only the names above are read. */
   [name: string]: string | undefined;
@@ -49,15 +46,11 @@ export async function startAiWork({ env, fetch }: StartAiWorkDependencies): Prom
 }
 
 /**
- * Where this deployment answers – from its own environment, never from a request's Host, which a caller could set to
- * an address of theirs and receive the secret. Production: its production domain (the generated deployment address
- * is behind Vercel's protection); a preview: its own deployment; a server of its own: `AI_WORK_ORIGIN`; locally the
- * dev server.
+ * Where this server answers – from its own environment, never from a request's Host, which a caller could set to an
+ * address of theirs and receive the secret. `AI_WORK_ORIGIN` when it is given, else the server itself on its own port
+ * (the dev server, the browser tests' server, the Docker container – ADR 0021).
  */
 function workerOrigin(env: WorkerEnvironment): string {
   if (env.AI_WORK_ORIGIN) return env.AI_WORK_ORIGIN.replace(/\/+$/, "");
-  if (env.VERCEL_ENV === "production" && env.VERCEL_PROJECT_PRODUCTION_URL)
-    return `https://${env.VERCEL_PROJECT_PRODUCTION_URL}`;
-  if (env.VERCEL_URL) return `https://${env.VERCEL_URL}`;
   return `http://localhost:${env.PORT ?? "3000"}`;
 }

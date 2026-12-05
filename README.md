@@ -19,12 +19,11 @@ claude                         # confirm folder trust (required for agent hooks)
 
 Requirement: Node.js ≥ 22.18 in the PATH. The `.ts` tooling runs directly via Node's type stripping – no build step.
 
-Two accesses make the engineering workflow a lot smoother – both are optional, `/implement` degrades gracefully without them:
+One access makes the engineering workflow a lot smoother – it is optional, `/implement` degrades gracefully without it:
 
 | Access | Set up with | What it buys |
 |---|---|---|
 | GitHub CLI (`gh`), scope `repo` | `gh auth login` (`gh auth refresh -s repo` for the scope) | `/implement` opens the pull request itself; without it you get the compare URL from `git push` |
-| Vercel MCP server (`vercel` in `.mcp.json`) | approve the project server on the first start, then `/mcp` to authenticate | preview deployment status, build and runtime logs for the acceptance step; without it, name the preview URL yourself |
 
 ### Local setup
 
@@ -37,7 +36,7 @@ npm run dev
 ```
 
 `.env.development.local` is the **one** local settings file – `npm run dev`, the local browser tests and the scripts read
-it. Locally nothing comes from Vercel: no Vercel login, no cloud store.
+it. Nothing comes from a cloud: no provider login, no cloud store.
 
 - **Integration tests** (`npm test`) use their own database `laguardia_test` and the bucket `laguardia-test` on the same
   Docker containers – dropped and re-migrated on every run. `TEST_DATABASE_URL` / `TEST_S3_*` point them elsewhere
@@ -45,25 +44,20 @@ it. Locally nothing comes from Vercel: no Vercel login, no cloud store.
 - **Local browser tests** (`npm run test:e2e`, `npm run verify -- --e2e`) start their own dev server on port 3100
   (distDir `.next-e2e`) against `laguardia_e2e_test` and the bucket `laguardia-e2e`, reset on every run, with the e2e
   technician from `E2E_TEAM_USERNAME` / `E2E_TEAM_PASSWORD` created automatically. Your development database and a
-  dev server on port 3000 are never touched (ST-083). `BASE_URL` (+ `VERCEL_AUTOMATION_BYPASS_SECRET`) points them at a
-  preview instead.
+  dev server on port 3000 are never touched (ST-083).
 
-### Environment variables on Vercel
+### Running La Guardia – the Docker installation
 
-Set in the Vercel dashboard (Project → Settings → Environment Variables), per environment – not from a file:
+La Guardia runs on this machine in Docker, separate from development (ADR 0021): its own database, object store,
+volumes and secrets, reached at http://localhost:8080.
 
-| Variable | Production / Preview | Where it comes from |
-|---|---|---|
-| `DATABASE_URL` | Neon, a branch per preview | the Neon integration sets it |
-| `BETTER_AUTH_SECRET` | a random secret per environment | by hand, `openssl rand -base64 32` |
-| `S3_BUCKET`, `S3_REGION`, `AWS_ROLE_ARN` | the environment's bucket and IAM role | by hand, `docs/operations/aws-s3-setup.md` (ST-099, ADR 0012) |
-| `AI_SETTINGS_ENCRYPTION_KEY` | 32 random bytes, base64, per environment | by hand, `docs/operations/ai-settings-encryption-key.md` (ST-104, ADR 0014) |
-| `AI_WORK_SECRET` | at least 32 random characters per environment | by hand, `docs/operations/ai-work.md` (ST-112, ADR 0015) |
-| `AI_WORK_BUDGET_SECONDS` | optional – 250 on Vercel Hobby (the default) | `docs/operations/ai-work.md` |
-| `BETTER_AUTH_URL` | optional – derived from the Vercel URL | – |
+```sh
+cp .env.app.example .env.app      # fill in every empty value, each with its own `openssl rand -base64 32`
+npm run app:up                    # build, migrate, start
+npm run app:first-technician      # the first technician account
+```
 
-The first technician of a Vercel database: `DATABASE_URL=… npm run setup:first-technician` with that environment's
-`DATABASE_URL` from the dashboard.
+Updates, backups and restore: `docs/operations/docker-installation.md`.
 
 You don't have to remember any of this: the `session-start` hook checks all of it at the start of every session and reports only what is missing.
 
@@ -173,7 +167,7 @@ Discovery ends at `ready`. `/implement` sets `in-progress` and `done` via `story
 
 ```
 CLAUDE.md                      project context, rules, workflow (loaded every session)
-.mcp.json                      MCP servers for everyone working in this repo (Vercel)
+.mcp.json                      MCP servers for everyone working in this repo (none at the moment)
 CONTEXT.md                     glossary – the ubiquitous language (Matt Pocock's format)
 docs/                          all other artifacts (source of truth): product, domain, architecture, adr, stories, reviews
 .claude/

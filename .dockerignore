@@ -1,0 +1,15 @@
+# What the image of the Docker installation (Dockerfile, ADR 0021) never needs – and local settings never belong in it.
+.git
+.env*
+!.env.example
+node_modules
+.next
+.next-e2e
+.vercel
+test-results
+playwright-report
+tsconfig.tsbuildinfo
+.claude
+.opencode
+.kataster
+docs

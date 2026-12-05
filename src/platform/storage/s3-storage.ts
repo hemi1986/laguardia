@@ -8,28 +8,41 @@ import {
   S3ServiceException,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { awsCredentialsProvider } from "@vercel/functions/oidc";
 import { systemClock, type Clock } from "@/platform/clock";
 import { contentDisposition } from "./content-disposition";
 import type { ContentStorage } from ".";
 import { s3Settings, type S3Settings } from "./s3-settings";
 
 /**
- * The S3 adapter of the storage seam (ST-099, ADR 0012) – AWS S3 in eu-central-1 on Vercel, SeaweedFS locally, one
- * adapter for both. The only file that may import the S3 SDK (lint). Content goes into the private bucket under the
- * caller's name and is read only through presigned addresses, signed here without a request to the store. Configured
- * only from the environment (`s3-settings.ts`); the clock gives the signing date, so tests can sign in the past.
+ * The S3 adapter of the storage seam (ST-099, ADR 0012, ADR 0021) – SeaweedFS in development and in the Docker
+ * installation, any S3 store with keys. The only file that may import the S3 SDK (lint). Content goes into the private
+ * bucket under the caller's name and is read only through presigned addresses, signed here without a request to the
+ * store – for the store's public address when the browser reaches it at another one than the server. Configured only
+ * from the environment (`s3-settings.ts`); the clock gives the signing date, so tests can sign in the past.
  */
 export function s3Storage({
   settings = s3Settings(),
   clock = systemClock,
 }: { settings?: S3Settings; clock?: Clock } = {}): ContentStorage {
   let client: S3Client | undefined;
-  const store = () => {
+  let signer: S3Client | undefined;
+  const configured = () => {
     if (!settings)
       throw new Error("No object store configured: set S3_BUCKET, S3_REGION and credentials (.env.example)");
-    client ??= clientFor(settings);
-    return { client, bucket: settings.bucket };
+    return settings;
+  };
+  /** The client that talks to the store from this server. */
+  const store = () => {
+    const current = configured();
+    client ??= clientFor(current, current.endpoint);
+    return { client, bucket: current.bucket };
+  };
+  /** The client that signs the addresses a browser opens – the same unless the store has a public address. */
+  const signing = () => {
+    const current = configured();
+    if (!current.publicEndpoint) return store();
+    signer ??= clientFor(current, current.publicEndpoint);
+    return { client: signer, bucket: current.bucket };
   };
   const secondsUntil = (validUntil: Date) =>
     Math.max(1, Math.floor((validUntil.getTime() - clock.now().getTime()) / 1000));
@@ -45,7 +58,7 @@ export function s3Storage({
     },
     async viewAddresses(names, validUntil, { download = false, fileName } = {}) {
       const disposition = (fileName && contentDisposition(download ? "attachment" : "inline", fileName)) || (download ? "attachment" : undefined);
-      const { client, bucket } = store();
+      const { client, bucket } = signing();
       const signed = await Promise.all(
         names.map(async (name) => {
           // The disposition is part of the signature: the store sends the content to be saved, never opened (ST-037).
@@ -64,7 +77,7 @@ export function s3Storage({
       return new Map(signed);
     },
     async uploadAddress(name, { size, contentType, validUntil }) {
-      const { client, bucket } = store();
+      const { client, bucket } = signing();
       // A plain presigned PUT has no size range: the signature binds the exact length the browser declared, the media
       // type, and that nothing is stored under the name yet – the store refuses any other request (ADR 0012).
       const command = new PutObjectCommand({
@@ -105,7 +118,7 @@ export function s3Storage({
   };
 }
 
-function clientFor({ region, endpoint, credentials }: S3Settings): S3Client {
+function clientFor({ region, credentials }: S3Settings, endpoint: string | undefined): S3Client {
   return new S3Client({
     region,
     endpoint,
@@ -114,50 +127,6 @@ function clientFor({ region, endpoint, credentials }: S3Settings): S3Client {
     // No checksum the browser would have to compute and send with its PUT.
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",
-    credentials: "roleArn" in credentials ? roleCredentials(credentials.roleArn, region) : credentials,
+    credentials,
   });
-}
-
-type TemporaryCredentials = Awaited<ReturnType<ReturnType<typeof awsCredentialsProvider>>>;
-
-/** An upload address lives 30 minutes; credentials it is signed with must outlive it (ADR 0012), with a margin. */
-export const CREDENTIALS_MUST_LAST_MS = 35 * 60 * 1000;
-
-/** One provider per role for the whole function instance, so the role is not assumed again for every request. */
-const assumedRoles = new Map<string, () => Promise<TemporaryCredentials>>();
-
-function roleCredentials(roleArn: string, region: string): () => Promise<TemporaryCredentials> {
-  let provider = assumedRoles.get(roleArn);
-  if (!provider) {
-    provider = lastingCredentials(awsCredentialsProvider({ roleArn, clientConfig: { region } }));
-    assumedRoles.set(roleArn, provider);
-  }
-  return provider;
-}
-
-/**
- * An address signed with temporary credentials stops working when they expire, whatever its own validity says. The
- * SDK renews them only 5 minutes before they expire – an upload address signed then would die after 5 minutes. These
- * are renewed as soon as less than `CREDENTIALS_MUST_LAST_MS` is left, and again after a failed attempt; calls that
- * arrive while the role is being assumed wait for that one attempt. Marked `memoized`, so the SDK asks this provider
- * for every signature instead of caching its answer until 5 minutes before expiry (`normalizeCredentialProvider` in
- * `@aws-sdk/core`) – whether a client lives for one request or longer.
- */
-export function lastingCredentials(
-  assume: () => Promise<TemporaryCredentials>,
-  now: () => number = Date.now,
-): (() => Promise<TemporaryCredentials>) & { memoized: true } {
-  let current: Promise<TemporaryCredentials> | undefined;
-  const lasts = (credentials: TemporaryCredentials) =>
-    (credentials.expiration?.getTime() ?? Number.POSITIVE_INFINITY) - now() > CREDENTIALS_MUST_LAST_MS;
-  const provider = async () => {
-    const pending = current;
-    const credentials = await pending?.catch(() => undefined);
-    if (credentials && lasts(credentials)) return credentials;
-    // Another call renewed them while this one waited – take that attempt instead of assuming the role again.
-    if (current !== pending) return current!;
-    current = assume();
-    return current;
-  };
-  return Object.assign(provider, { memoized: true as const });
 }
