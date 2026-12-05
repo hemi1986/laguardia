@@ -23,7 +23,7 @@ export { webFetcher, AddressRefused, type HopAnswer, type Transport } from "./ht
 
 /** The host names the museum's own deployment answers to – from the environment; an address on one is never fetched. */
 export function ownHostsOf(env: Record<string, string | undefined>): string[] {
-  const hosts = [env.BETTER_AUTH_URL, env.VERCEL_URL, env.VERCEL_PROJECT_PRODUCTION_URL, env.VERCEL_BRANCH_URL].flatMap(
+  const hosts = [env.BETTER_AUTH_URL, env.AI_WORK_ORIGIN].flatMap(
     (value) => {
       if (!value) return [];
       try {

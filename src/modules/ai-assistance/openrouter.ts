@@ -83,11 +83,12 @@ const isOfKind = (model: ApiModel, kind: ModelKind) =>
   (model.architecture?.output_modalities ?? []).includes(outputOf[kind]);
 
 /**
- * `OPENROUTER_BASE_URL` is for the local browser tests only (`scripts/e2e-server.ts`, where nothing answers); production
- * ignores it, so the museum's key never goes to another host there.
+ * `OPENROUTER_BASE_URL` is for the local browser tests only (`scripts/e2e-server.ts`, where nothing answers); a
+ * production build (`next start`, the Docker installation) ignores it, so the museum's key never goes to another host
+ * there.
  */
 function configuredBaseUrl(): string {
-  if (process.env.VERCEL_ENV === "production") return DEFAULT_BASE_URL;
+  if (process.env.NODE_ENV === "production") return DEFAULT_BASE_URL;
   return process.env.OPENROUTER_BASE_URL || DEFAULT_BASE_URL;
 }
 

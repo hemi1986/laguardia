@@ -103,23 +103,17 @@ describe("starting the AI work", () => {
   });
 
   it.each([
-    ["production: the production domain", { VERCEL_ENV: "production" }, "https://laguardia.example/api/ai-work"],
-    ["a preview: its own deployment", { VERCEL_ENV: "preview" }, "https://preview-abc123.laguardia.example/api/ai-work"],
+    ["the server on its own port", { PORT: "3000" }, "http://localhost:3000/api/ai-work"],
     [
       "a server of its own: the address it is given",
-      { AI_WORK_ORIGIN: "https://werkstatt.example" },
+      { AI_WORK_ORIGIN: "https://werkstatt.example/" },
       "https://werkstatt.example/api/ai-work",
     ],
-  ])("calls the deployment itself, never an address from a request – %s", async (_, env, url) => {
+  ])("calls the server itself, never an address from a request – %s", async (_, env, url) => {
     const { fetch, requests } = routedTo(aRoute());
 
     await startAiWork({
-      env: {
-        AI_WORK_SECRET: SECRET,
-        VERCEL_URL: "preview-abc123.laguardia.example",
-        VERCEL_PROJECT_PRODUCTION_URL: "laguardia.example",
-        ...env,
-      },
+      env: { AI_WORK_SECRET: SECRET, BETTER_AUTH_URL: "http://localhost:8080", ...env },
       fetch,
     });
 

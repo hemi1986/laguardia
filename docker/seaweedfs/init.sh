@@ -1,10 +1,12 @@
 #!/bin/sh
-# One-off init step of the local object store (ST-099, ADR 0012): creates the local buckets and gives each the CORS
-# rule of its local origin – `laguardia-dev` for the dev server (port 3000), `laguardia-e2e` for the local browser tests
-# (port 3100), `laguardia-test` for the integration tests. Runs against SeaweedFS with its fixed development identity; any refusal fails `npm run db:up`.
+# One-off init step of the object store (ST-099, ADR 0012): creates the buckets and gives each the CORS rule of its
+# origin. Development (docker-compose.yml): `laguardia-dev` for the dev server (port 3000), `laguardia-e2e` for the local
+# browser tests (port 3100), `laguardia-test` for the integration tests, with the fixed development identity. The
+# Docker installation (docker-compose.app.yml, ADR 0021) names its own in S3_BUCKETS ("<bucket>=<origin> …"). Any
+# refusal fails the start.
 set -eu
 
-store="http://seaweedfs:8333"
+store="${S3_STORE:-http://seaweedfs:8333}"
 sign() {
   curl --fail-with-body --silent --show-error --aws-sigv4 "aws:amz:us-east-1:s3" \
     --user "$S3_ACCESS_KEY_ID:$S3_SECRET_ACCESS_KEY" "$@"
@@ -25,6 +27,13 @@ bucket() {
   sign -X PUT "$store/$name?cors" -H "Content-Type: application/xml" --data-binary "$cors"
   echo "Bucket $name ready, CORS for $origin"
 }
+
+if [ -n "${S3_BUCKETS:-}" ]; then
+  for pair in $S3_BUCKETS; do
+    bucket "${pair%%=*}" "${pair#*=}"
+  done
+  exit 0
+fi
 
 bucket laguardia-dev http://localhost:3000
 bucket laguardia-e2e http://localhost:3100
