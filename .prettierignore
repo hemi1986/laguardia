@@ -1,4 +1,6 @@
 .claude/
+.opencode/
+AGENTS.md
 .kataster/
 docs/
 drizzle/

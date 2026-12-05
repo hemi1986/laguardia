@@ -16,6 +16,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as d from "../../../lib/discovery.ts";
 import * as e from "../../../lib/engineering.ts";
+import { changedPaths, isMetricsPath } from "../../../lib/git.ts";
 
 const here = import.meta.dirname;
 const steps: e.VerifyState["steps"] = [];
@@ -71,9 +72,12 @@ const node = process.execPath;
 const disc = join(here, "..", "..");
 run("events.yaml", node, [join(disc, "event-storming", "scripts", "validate-events.ts")]);
 run("stories + spec linter", node, [join(disc, "user-stories", "scripts", "validate-stories.ts")]);
+// Research is evidence: expired or missing referenced files warn, they never fail the gate.
+run("research sources", node, [join(disc, "research", "scripts", "research-check.ts"), "--referenced"], true);
 // The map is generated; staleness is a warning (adoption may not have run yet), not a failed gate.
 run("repository map", node, [join(disc, "adopt", "scripts", "repo-map.ts"), "--check"], true);
 run("path-scoped rules", node, [join(disc, "adopt", "scripts", "rule-doc.ts"), "--check"], true);
+run("gap register", node, [join(disc, "adopt", "scripts", "gap-register.ts"), "--check"], true);
 run("project checks", node, [join(d.ROOT, ".claude", "hooks", "project-check.ts"), "--phase", "stop"]);
 run("scenario ↔ test traceability", node, [join(here, "check-scenarios.ts")]);
 run("domain ID traceability", node, [join(here, "check-commands.ts")]);
@@ -84,7 +88,8 @@ e.writeVerifyState({
   at: new Date().toISOString(),
   branch: e.git("rev-parse", "--abbrev-ref", "HEAD"),
   commit: e.git("rev-parse", "--short", "HEAD"),
-  dirty: (e.git("status", "--porcelain") ?? "") !== "",
+  // Collected metrics are bookkeeping: they do not make the verified code "dirty".
+  dirty: changedPaths(d.ROOT).some((f) => !isMetricsPath(f)),
   ok,
   steps,
 });

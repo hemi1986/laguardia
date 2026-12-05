@@ -10,12 +10,23 @@
  * Only runtime dependency: `yaml`. Runs directly on Node >= 22.18 (type stripping),
  * so only erasable TypeScript syntax is allowed (no enums, namespaces, parameter properties).
  * The JSON schemas live in the skills as standard JSON Schema (for editor support)
- * and are checked here with a small built-in validator.
+ * and are checked with the small built-in validator in json-schema.ts.
  */
 import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, join, relative, resolve, sep } from "node:path";
 import { parse as parseYaml, YAMLError } from "yaml";
-import { isManagedLabel, labelPrefix, loadBacklogConfig } from "./config.ts";
+import {
+  invalidSentencePatterns,
+  isManagedLabel,
+  labelPrefix,
+  loadBacklogConfig,
+  loadProfile,
+  loadResearchConfig,
+  storySentenceForms,
+  type SentenceForm,
+} from "./config.ts";
+import { isType, schemaErrors as schemaErrorsOf } from "./json-schema.ts";
+import * as research from "./research.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type Obj = Record<string, any>;
@@ -72,6 +83,21 @@ export const FAST_TYPES = new Set(["chore", "task"]);
 export const LEGACY_TYPES: Record<string, string> = { story: "domain" };
 const PRIORITIES = ["must", "should", "could", "wont"];
 
+/**
+ * Aggregate status.
+ *
+ *   target     – the boundary the project wants (the default; a missing field means target)
+ *   as-is      – the factual consistency boundary recovered from code, with evidence
+ *   unresolved – the boundary is unclear; it needs an open hotspot and grilling, and no story on it can be ready
+ */
+export const AGGREGATE_STATUSES = ["target", "as-is", "unresolved"] as const;
+export type AggregateStatus = (typeof AGGREGATE_STATUSES)[number];
+
+export function aggregateStatus(aggregate: Obj | undefined): AggregateStatus {
+  const value = aggregate?.status;
+  return value === "as-is" || value === "unresolved" ? value : "target";
+}
+
 // --------------------------------------------------------------------------
 // Report
 // --------------------------------------------------------------------------
@@ -110,6 +136,20 @@ export const isFastLane = (meta: Obj): boolean => FAST_TYPES.has(String(meta.typ
 /** A story with a frontend part: the explicit `ui: true` flag, or the legacy `ui` label. */
 export const isUi = (meta: Obj): boolean => meta.ui === true || list(meta.labels).includes("ui");
 
+const FEATURE_LABEL_RE = /^feature:(.+)$/;
+/** The `feature:<slug>` labels' slugs. */
+export const featureLabels = (meta: Obj): string[] =>
+  list(meta.labels).map((l) => FEATURE_LABEL_RE.exec(String(l))?.[1]).filter((s): s is string => Boolean(s));
+/**
+ * The feature a story was derived from: the `feature` field, or – for stories written before the field existed –
+ * its single `feature:<slug>` label. null when it has neither.
+ */
+export function featureOf(meta: Obj): string | null {
+  if (typeof meta.feature === "string" && meta.feature) return meta.feature;
+  const labels = [...new Set(featureLabels(meta))];
+  return labels.length === 1 ? labels[0] : null;
+}
+
 /** Resolves symlinks where possible so paths from hooks and from ROOT compare equal. */
 export function realPath(p: string): string {
   try {
@@ -126,87 +166,13 @@ export function rel(p: string): string {
 }
 
 // --------------------------------------------------------------------------
-// Mini JSON Schema validator (the subset our schemas use)
+// JSON Schema (the validator lives in json-schema.ts)
 // --------------------------------------------------------------------------
-function isType(v: unknown, t: string): boolean {
-  switch (t) {
-    case "string": return typeof v === "string";
-    case "integer": return Number.isInteger(v);
-    case "number": return typeof v === "number" && Number.isFinite(v);
-    case "boolean": return typeof v === "boolean";
-    case "array": return Array.isArray(v);
-    case "object": return v !== null && typeof v === "object" && !Array.isArray(v);
-    case "null": return v === null;
-    default: return false;
-  }
-}
-
 const fmt = (v: unknown): string =>
   v === null || v === undefined ? "null" : typeof v === "object" ? JSON.stringify(v) : String(v);
 
-function check(inst: unknown, sch: Obj, root: Obj, path: (string | number)[], errs: string[]): void {
-  if ("$ref" in sch) {
-    let node: Obj = root;
-    for (const part of String(sch.$ref).replace(/^#\//, "").split("/")) node = node[part];
-    check(inst, node, root, path, errs);
-    const { $ref: _ref, ...siblings } = sch; // sibling keywords (2020-12)
-    sch = siblings;
-  }
-  const loc = path.join("/") || "(root)";
-  if ("const" in sch && inst !== sch.const) {
-    errs.push(`${loc}: must be ${JSON.stringify(sch.const)}`);
-  }
-  if ("enum" in sch && !sch.enum.includes(inst)) {
-    errs.push(`${loc}: '${fmt(inst)}' not allowed (allowed: ${sch.enum.map(fmt).join(", ")})`);
-  }
-  if ("type" in sch) {
-    const types: string[] = Array.isArray(sch.type) ? sch.type : [sch.type];
-    if (!types.some((t) => isType(inst, t))) {
-      errs.push(`${loc}: expected ${types.join("/")}, found '${fmt(inst)}'`);
-      return;
-    }
-  }
-  if (typeof inst === "string") {
-    const len = [...inst].length;
-    if (len < (sch.minLength ?? 0)) errs.push(`${loc}: too short (min. ${sch.minLength} characters)`);
-    if (sch.maxLength !== undefined && len > sch.maxLength) errs.push(`${loc}: too long (max. ${sch.maxLength} characters)`);
-    if (sch.pattern !== undefined && !new RegExp(sch.pattern, "u").test(inst)) {
-      errs.push(`${loc}: '${inst}' does not match ${sch.pattern}`);
-    }
-  }
-  if (typeof inst === "number" && sch.minimum !== undefined && inst < sch.minimum) {
-    errs.push(`${loc}: must be >= ${sch.minimum}`);
-  }
-  if (Array.isArray(inst)) {
-    if (inst.length < (sch.minItems ?? 0)) errs.push(`${loc}: at least ${sch.minItems} entries required`);
-    if (sch.uniqueItems) {
-      const seen = inst.map((i) => JSON.stringify(i));
-      if (new Set(seen).size !== seen.length) errs.push(`${loc}: entries must be unique`);
-    }
-    if (sch.items) inst.forEach((item, i) => check(item, sch.items, root, [...path, i], errs));
-  }
-  if (isType(inst, "object")) {
-    const obj = inst as Obj;
-    for (const req of list(sch.required)) {
-      if (!(req in obj)) errs.push(`${loc}: required field '${req}' is missing`);
-    }
-    const props: Obj = sch.properties ?? {};
-    if (sch.additionalProperties === false) {
-      for (const k of Object.keys(obj)) {
-        if (!(k in props)) errs.push(`${loc}: unknown field '${k}' (allowed: ${Object.keys(props).join(", ")})`);
-      }
-    }
-    for (const [k, v] of Object.entries(obj)) {
-      if (k in props) check(v, props[k], root, [...path, k], errs);
-    }
-  }
-}
-
 function schemaErrors(instance: unknown, schemaPath: string): string[] {
-  const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
-  const errs: string[] = [];
-  check(instance, schema, schema, [], errs);
-  return errs;
+  return schemaErrorsOf(instance, JSON.parse(readFileSync(schemaPath, "utf8")));
 }
 
 // --------------------------------------------------------------------------
@@ -304,6 +270,25 @@ export function validateEvents(report: Report): Obj | null {
   }
   for (const h of items(m, "hotspots")) ref(h.id, "refs", h.refs, allButFlow);
   for (const f of items(m, "flows")) ref(f.id, "sequence", f.sequence, allButFlow);
+
+  // Aggregate status: as-is is a factual boundary and needs evidence; unresolved needs an open question.
+  const openHotspotRefs = new Set(
+    items(m, "hotspots")
+      .filter((h) => (h.status ?? "open") === "open")
+      .flatMap((h) => list(h.refs)),
+  );
+  for (const a of items(m, "aggregates")) {
+    const status = aggregateStatus(a);
+    if (status === "as-is" && !list(a.evidence).length) {
+      report.error(
+        where,
+        `${a.id}: status 'as-is' needs evidence – name the table, service method or path that marks the consistency boundary`,
+      );
+    }
+    if (status === "unresolved" && !openHotspotRefs.has(a.id)) {
+      report.warn(where, `${a.id}: status 'unresolved' without an open hotspot – add HS-… with refs: [${a.id}]`);
+    }
+  }
 
   // Heuristic warnings (non-blocking)
   const produced = new Set(items(m, "commands").flatMap((c) => list(c.produces)));
@@ -432,6 +417,17 @@ export function renderEventStorming(model: Obj): string {
     out.push("");
   }
 
+  // Aggregate status: target, as-is (factual, with evidence) or unresolved (needs grilling).
+  if (it("aggregates").length) {
+    out.push("## Aggregates", "", "| Aggregate | Context | Status | Evidence |", "|---|---|---|---|");
+    for (const a of it("aggregates")) {
+      const context = a.context ? idx.get(a.context)?.name ?? a.context : "–";
+      const evidence = list(a.evidence).map((e) => String(e).replaceAll("|", "\\|")).join("<br>") || "–";
+      out.push(`| ${a.name} (\`${a.id}\`) | ${context} | ${aggregateStatus(a)} | ${evidence} |`);
+    }
+    out.push("");
+  }
+
   // Hotspots
   const hs = it("hotspots").filter((h) => (h.status ?? "open") === "open");
   if (hs.length) {
@@ -515,15 +511,15 @@ export function section(secs: Map<string, string>, name: string): string | null 
 
 export const SCENARIO_RE = /^\s*(?:Scenario Outline|Scenario Template|Scenario|Example)\s*:/m;
 
-function checkBody(r: Report, where: string, meta: Obj, body: string): void {
+function checkBody(r: Report, where: string, meta: Obj, body: string, forms: SentenceForm[]): void {
   const secs = sections(body);
   const type = String(meta.type);
   if (isDomain(meta)) {
     const s = section(secs, "story");
     if (s === null) {
       r.error(where, "section '## Story' is missing");
-    } else if (!/\bAs an?\b.+?\bI want\b.+?\b(so that|in order to)\b/is.test(s)) {
-      r.error(where, "story sentence must have the form 'As a <role>, I want <goal>, so that <benefit>'");
+    } else if (!forms.some(({ pattern }) => pattern.test(s))) {
+      r.error(where, `story sentence must have the form '${forms[0].form}'`);
     }
   }
   if (type === "spike" && section(secs, "question") === null) r.error(where, "spike needs a '## Question' section");
@@ -642,6 +638,12 @@ export function validateStories(report: Report, only: string | null = null, leni
   const stories = new Map<string, Story>();
   for (const s of parsed) if (storyId(s)) stories.set(storyId(s), s);
   const backlog = loadBacklogConfig();
+  const researchCfg = loadResearchConfig();
+  const profile = loadProfile();
+  const sentenceForms = storySentenceForms(profile);
+  for (const source of invalidSentencePatterns(profile)) {
+    report.error(".claude/project.json", `stories.sentencePattern is not a valid regular expression: ${source}`);
+  }
 
   for (const s of parsed) {
     const r = isMine(s.path) ? report : new Report();
@@ -733,6 +735,14 @@ export function validateStories(report: Report, only: string | null = null, leni
           }
         }
       }
+      const aggregate = typeof m.aggregate === "string" ? idx.get(m.aggregate) : undefined;
+      if (aggregate && aggregateStatus(aggregate) === "unresolved") {
+        const msg =
+          `aggregate '${m.aggregate}' is unresolved – the consistency boundary is not settled; ` +
+          "resolve its hotspot in grilling before the story can be ready";
+        if (COMMITTED.has(status)) r.error(where, msg);
+        else r.warn(where, msg);
+      }
     } else if (isDomain(m)) {
       // Without a readable model the required fields are checked above; the cross-check cannot run.
       r.warn(where, "events.yaml is missing or invalid – the aggregate/command cross-check was skipped");
@@ -746,6 +756,32 @@ export function validateStories(report: Report, only: string | null = null, leni
         else r.error(where, msg);
       }
     }
+    // Research is evidence, not a specification. A gated story must cite at least one source before the linter
+    // gate; the hard check runs on the status transition (engineering.ts). Expiry belongs to verify.ts.
+    const sourceRefs = research.sourceRefs(m);
+    for (const ref of sourceRefs) {
+      if (!research.isValidSourceRef(ref)) {
+        r.warn(where, `source '${ref}' is neither an http(s) URL nor a docs/research/<topic>.md reference`);
+      } else if (research.isLocalResearchRef(ref) && !existsSync(research.researchPath(ref))) {
+        r.warn(where, `research source '${ref}' does not exist – collect it with /research or remove the reference`);
+      }
+    }
+    if ((status === "draft" || status === "review") && sourceRefs.length === 0) {
+      const trigger = research.researchGateRequired(m, researchCfg);
+      if (trigger) r.warn(where, `${trigger} requires at least one 'sources:' entry before ready-for-human-review`);
+    }
+
+    // The feature reference: `feature: <slug>` is the field, the `feature:<slug>` label its tracker-visible twin.
+    // The metrics report splits a feature's spec cost across the stories that point to it.
+    const labelSlugs = [...new Set(featureLabels(m))];
+    if (labelSlugs.length > 1) r.error(where, `more than one feature label (${labelSlugs.map((x) => `feature:${x}`).join(", ")}) – a story belongs to one feature`);
+    if (typeof m.feature === "string" && labelSlugs.length && !labelSlugs.includes(m.feature)) {
+      r.error(where, `feature '${m.feature}' does not match the label 'feature:${labelSlugs[0]}'`);
+    }
+    if (m.feature === undefined && labelSlugs.length === 1) {
+      r.warn(where, `label 'feature:${labelSlugs[0]}' without the field – add 'feature: ${labelSlugs[0]}'`);
+    }
+
     if (m.size === "XL") r.warn(where, "size XL – split the story");
     // Every scenario is a red → green cycle in /implement; past four the story merges commands or restates UX
     // guideline patterns. Domain stories must obey it; legacy `story` files get a warning until migrated.
@@ -776,7 +812,7 @@ export function validateStories(report: Report, only: string | null = null, leni
       }
     }
 
-    checkBody(r, where, m, s.body);
+    checkBody(r, where, m, s.body, sentenceForms);
     // Completeness is checked while a story is being written; `ready` ones were approved under the older rules
     // and are challenged in `/groom-backlog` instead (user, 2026-10-01).
     if (status === "draft" || status === "review" || status === "ready-for-human-review") {

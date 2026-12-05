@@ -44,6 +44,27 @@ export interface BacklogConfig {
   jira: JiraConfig;
 }
 
+export interface ResearchGateConfig {
+  /** Story risks that require at least one `sources:` entry before `ready-for-human-review`. */
+  risk: string[];
+  /** Story labels that require a source; a label matches exactly or by prefix (`security` matches `security:oauth`). */
+  labels: string[];
+}
+
+export interface ResearchConfig {
+  /** Months a research file stays valid; used when a file is written or refreshed. */
+  expiryMonths: number;
+  gate: ResearchGateConfig;
+}
+
+export const DEFAULT_RESEARCH_CONFIG: ResearchConfig = {
+  expiryMonths: 12,
+  gate: {
+    risk: ["high"],
+    labels: ["security", "auth", "payment", "privacy"],
+  },
+};
+
 export const DEFAULT_LABEL_PREFIX = "kataster";
 
 export const DEFAULT_STATUS_MAP: Record<string, string> = {
@@ -88,6 +109,92 @@ function map(value: unknown, fallback: Record<string, string>): Record<string, s
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? { ...fallback, ...(value as Record<string, string>) }
     : { ...fallback };
+}
+
+function stringList(value: unknown, fallback: string[], lowercase = false): string[] {
+  if (!Array.isArray(value)) return [...fallback];
+  const out = value
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim())
+    .filter(Boolean)
+    .map((v) => (lowercase ? v.toLowerCase() : v));
+  return [...new Set(out)];
+}
+
+/**
+ * Reads `.claude/project.json` → `research`. Profiles from before 0.6 have no block and get the defaults, so an
+ * upgrade does not change the gate. An explicit empty list turns that part of the gate off.
+ */
+export function loadResearchConfig(): ResearchConfig {
+  const raw = (loadProfile().research ?? {}) as Obj;
+  const gate = (raw.gate ?? {}) as Obj;
+  const months = Number(raw.expiryMonths);
+  return {
+    expiryMonths: Number.isFinite(months) && months > 0 ? months : DEFAULT_RESEARCH_CONFIG.expiryMonths,
+    gate: {
+      risk: stringList(gate.risk, DEFAULT_RESEARCH_CONFIG.gate.risk, true),
+      labels: stringList(gate.labels, DEFAULT_RESEARCH_CONFIG.gate.labels, true),
+    },
+  };
+}
+
+/** A story sentence form: the pattern the linter checks and the form it names in an error. */
+export interface SentenceForm {
+  pattern: RegExp;
+  form: string;
+}
+
+/**
+ * Built-in story sentence forms per artifact language. English is always accepted, so a project that switches its
+ * artifact language keeps its older stories valid. Gherkin keywords and section headings stay English.
+ */
+const SENTENCE_FORMS: Record<string, SentenceForm> = {
+  en: {
+    pattern: /\bAs an?\b.+?\bI want\b.+?\b(so that|in order to)\b/is,
+    form: "As a <role>, I want <goal>, so that <benefit>",
+  },
+  de: {
+    pattern: /\bAls\b.+?\b(?:möchte|will)\s+ich\b.+?(?:\bdamit\b|\bsodass\b|\bso\s+dass\b|\bum\b.+?\bzu\b)/is,
+    form: "Als <Rolle> möchte ich <Ziel>, damit <Nutzen>",
+  },
+};
+
+/** `stories.sentencePattern` as a list – it may be a single string. */
+function customPatterns(profile: Obj): string[] {
+  const raw = profile.stories?.sentencePattern;
+  return stringList(Array.isArray(raw) ? raw : [raw], []);
+}
+
+/**
+ * The accepted story sentence forms: the one for `languages.artifacts` (when built in), English, and any custom
+ * regular expression from `stories.sentencePattern` (a string or a list, matched case-insensitively). The first form
+ * is the one an error names. An invalid custom pattern is skipped here and reported by `invalidSentencePatterns`.
+ */
+export function storySentenceForms(profile: Obj = loadProfile()): SentenceForm[] {
+  const lang = String(profile.languages?.artifacts ?? "en").toLowerCase().split(/[-_]/)[0];
+  const forms: SentenceForm[] = [];
+  for (const source of customPatterns(profile)) {
+    try {
+      forms.push({ pattern: new RegExp(source, "is"), form: source });
+    } catch {
+      // reported by invalidSentencePatterns
+    }
+  }
+  if (SENTENCE_FORMS[lang]) forms.unshift(SENTENCE_FORMS[lang]);
+  if (lang !== "en") forms.push(SENTENCE_FORMS.en);
+  return forms.length ? forms : [SENTENCE_FORMS.en];
+}
+
+/** Custom `stories.sentencePattern` entries that are not valid regular expressions. */
+export function invalidSentencePatterns(profile: Obj = loadProfile()): string[] {
+  return customPatterns(profile).filter((source) => {
+    try {
+      new RegExp(source, "is");
+      return false;
+    } catch {
+      return true;
+    }
+  });
 }
 
 /** Reads `.claude/project.json` → `backlog`. Missing values fall back to the local provider. */
