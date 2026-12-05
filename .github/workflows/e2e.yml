@@ -1,0 +1,34 @@
+# ST-059: browser tests at 360 px. They run against a dev server started by Playwright (playwright.config.ts) with the
+# database and object store of docker-compose.yml – no deployment is involved. Without E2E_TEAM_USERNAME /
+# E2E_TEAM_PASSWORD the team-page specs skip. The job "e2e" is a required check for merging into main.
+name: Browser tests
+
+on:
+  push:
+    branches-ignore: [main]
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgres://laguardia:laguardia@localhost:5433/laguardia
+      # A throwaway value for this job's database only.
+      BETTER_AUTH_SECRET: e2e-secret-only-for-browser-tests-in-ci
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm run db:up
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e

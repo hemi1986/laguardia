@@ -23,7 +23,7 @@ describe("the provider's default address", () => {
 
     expect(files).toContain("next.config.ts");
     expect(files).toContain("e2e/fixtures.ts");
-    expect(files).toContain(".github/workflows/e2e-preview.yml");
+    expect(files).toContain(".github/workflows/e2e.yml");
     expect(files.flatMap((file) => providerAddressesIn(file, readFileSync(file, "utf8")))).toEqual([]);
   });
 
