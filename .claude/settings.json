@@ -14,7 +14,10 @@
       "Bash(node .claude/skills/backlog/scripts/*)",
       "Bash(gh issue *)",
       "Bash(gh label *)",
-      "Bash(node .claude/skills/user-stories/scripts/*)"
+      "Bash(node .claude/skills/user-stories/scripts/*)",
+      "Bash(node .claude/skills/research/scripts/*)",
+      "Bash(node .claude/skills/metrics/scripts/*)",
+      "Bash(node .claude/skills/marathon/scripts/*)"
     ],
     "deny": [],
     "ask": []
@@ -26,11 +29,25 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-start.ts\""
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/metrics.ts\"",
+            "timeout": 30
           }
         ]
       }
     ],
     "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Agent|Task|SendMessage|CronCreate|RemoteTrigger|ScheduleWakeup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/marathon-guard.ts\""
+          }
+        ]
+      },
       {
         "matcher": "Write|Edit|MultiEdit",
         "hooks": [
@@ -46,6 +63,10 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/bash-guard.ts\""
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/metrics.ts\""
           }
         ]
       }
@@ -78,6 +99,27 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-gate.ts\"",
             "timeout": 600
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/metrics.ts\""
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/metrics.ts\"",
+            "timeout": 30
           }
         ]
       }

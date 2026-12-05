@@ -213,6 +213,7 @@ const eslintConfig = defineConfig([
     "build/**",
     "next-env.d.ts",
     ".claude/**",
+    ".opencode/**",
     ".kataster/**",
     "docs/**",
     "drizzle/**",

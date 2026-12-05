@@ -39,7 +39,9 @@ Mechanically enforced by the linter for `type: domain`:
 
 - `aggregate: AGG-…` and `command: CMD-…` are required and must exist in `events.yaml`;
 - the command must belong to the stated aggregate;
-- `events` must be exactly what that command produces – no more, no fewer.
+- `events` must be exactly what that command produces – no more, no fewer;
+- the aggregate must not be `status: unresolved` once the story leaves `review` – the boundary has to be settled
+  in grilling first (a missing status means `target`, `as-is` is allowed).
 
 **At most 4 Gherkin scenarios** per domain story: one happy path and up to three edge/error cases. More means the
 story merges commands, restates a UX guideline pattern, or should be split.
@@ -65,10 +67,12 @@ Template: `templates/story-template.md`. Schema: `schema/story.schema.json`.
 | `priority` (`must/should/could/wont`) | yes | backlog order; starts as `should` |
 | `aggregate` (`AGG-…`), `command` (`CMD-…`) | for `type: domain` | the 1-command rule, cross-checked against `events.yaml` |
 | `events` (`EVT-…`) | for `type: domain` | exactly the command's `produces` |
+| `sources` (`https://…`, `docs/research/<topic>.md`) | no | evidence behind a cross-cutting decision; required for `risk: high` and the configured gate labels before `ready-for-human-review` |
 | `context` (`BC-…`) | for `type: domain` | the bounded context |
 | `ui` (`true`) | no | story has a frontend part; triggers the on-demand UX utility |
 | `size`, `risk`, `depends_on` | no | optional planning hints; no sizing gate |
 | `labels` | no | lowercase, e.g. `mvp`, `feature:<slug>` |
+| `feature` | from `/feature` | the kebab-case slug of the feature that derived the story; the metrics report shares the feature's spec cost across its stories. Keep the `feature:<slug>` label beside it for trackers – the linter refuses a mismatch and more than one feature label, and warns about a label without the field |
 | `external` | with a tracker | backlog sync – never by hand |
 
 With `backlog.provider` = `github` or `jira`, `external` holds the tracker key (`external.key`) and URL. The sync writes
@@ -105,12 +109,28 @@ utility never gates the story; a missing decision comes back as a proposal, not 
 
 The old `labels: [ui]` is still recognised as equivalent. New stories set the flag.
 
+## Research as evidence
+
+Cross-cutting stories cite their evidence in `sources:`. An entry is an `https://…` URL or a local
+`docs/research/<topic>.md` file (optional `#anchor`). Research is **evidence, not a specification**: only a finding
+the user confirmed in grilling becomes a scenario, and it gets an observable threshold – a number, a named
+configuration value or a testable state, never "follow best practices". A rejected option is recorded with its
+reason in `## Context` / `## Out of Scope`; the research file stays evidence, not a decision log.
+
+A story with `risk: high` or one of the gate labels in `.claude/project.json` → `research.gate` (default
+`security`, `auth`, `payment`, `privacy`; a label matches exactly or by prefix, so `security:oauth` counts) needs at
+least one resolvable source. `lint-story` warns for a `draft`/`review` story without one; `story-status.ts` and the
+validation hook block the move to `ready-for-human-review` and `ready`. Existing `ready`/`done` stories stay green –
+the gate applies at the status change, never retroactively. Expiry is a warning, not a gate error: `verify.ts` runs
+`research-check.ts --referenced` as an advisory step.
+
 ## Status Workflow
 `draft` (in progress) → `review` (written, waiting for the linter) → `ready-for-human-review` (spec linter green) →
 `ready` (the user approved it) → `in-progress` → `done`.
 
 - **The linter is the gate**: `node .claude/skills/user-stories/scripts/lint-story.ts <file>`. Only when it is green
-  does the story move to `ready-for-human-review`; there is no LLM review pass before implementation.
+  does the story move to `ready-for-human-review`; there is no LLM review pass before implementation. A warning
+  about an `unresolved` aggregate is blocking for the gate: settle the boundary and its hotspot first.
 - **`ready` is the user's decision**, not the agent's.
 - Discovery ends at `ready`. The engineering workflow (`/implement`) sets `in-progress` and `done` with
   `node .claude/skills/implement/scripts/story-status.ts`; the validation hook enforces the same rules when the file
@@ -152,6 +172,12 @@ Scenario: <Error or edge case>
 ## Out of Scope
 ## Open Questions
 ```
+
+Write the story sentence in the artifact language (`languages.artifacts` in `.claude/project.json`). The linter
+accepts the English form always, `Als <Rolle> möchte ich <Ziel>, damit <Nutzen>` for `de`, and any pattern set in
+`stories.sentencePattern`. Section headings (`## Story`, `## Acceptance Criteria`), Gherkin keywords and IDs stay
+English.
+
 Scenario titles are unique within a story and become test titles (`ST-NNN: <scenario title>`). Renaming a scenario
 of an `in-progress` or `done` story breaks that link – the test must be renamed too (`verify.ts` reports it).
 

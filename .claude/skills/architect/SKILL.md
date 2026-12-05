@@ -21,9 +21,14 @@ Domain language (the glossary in `CONTEXT.md`), bounded contexts, aggregates and
     ├── architecture/
     │   └── data-model.md       ← logical data model (domain-model skill)
     └── domain/
-        ├── context-map.md
+        ├── context-map.md        ← target map
+        ├── context-map.as-is.md  ← as-is snapshot, written only by /adopt
+        ├── gap-register.md       ← as-is ↔ target gaps (generated rows + decisions)
         └── events.yaml
 ```
+
+`docs/domain/context-map.md` is the target; `context-map.as-is.md` is the snapshot recovered by `/adopt`. Do not
+write the as-is map from an architecture session – a target decision belongs in the target map.
 
 Once code exists and contexts live in separate modules, context-specific decisions may move next to the code (`src/<context>/docs/adr/`); system-wide decisions stay in `docs/adr/`.
 
@@ -31,7 +36,7 @@ Once code exists and contexts live in separate modules, context-specific decisio
 
 ### Challenge against existing decisions
 
-When a proposal conflicts with an accepted ADR, call it out immediately: "ADR 0002 says reports work offline, but this assumes a live connection. Do we supersede 0002?" Accepted ADRs are never edited; they are superseded by a new one.
+When a proposal conflicts with an accepted ADR, call it out immediately: "ADR 0002 says reports work offline, but this assumes a live connection. Do we supersede 0002?" An accepted decision is never changed in place; it is superseded by a new ADR. Only editorial fixes with an entry under `## Editorial changes` are allowed (`ADR-FORMAT.md`).
 
 ### Trace every decision back to a requirement
 
