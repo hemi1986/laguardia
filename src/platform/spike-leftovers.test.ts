@@ -35,7 +35,7 @@ describe("spike leftovers", () => {
     const files = repositoryFiles(thisFile);
 
     expect(files).toContain("e2e/security.spec.ts");
-    expect(files).toContain(".github/workflows/e2e-preview.yml");
+    expect(files).toContain(".github/workflows/e2e.yml");
     expect(files.flatMap((file) => leftoversIn(file, readFileSync(file, "utf8")))).toEqual([]);
   });
 
